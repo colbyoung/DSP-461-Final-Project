@@ -1,0 +1,303 @@
+--
+-- PostgreSQL database dump
+--
+
+\restrict lTmb8YqTF3oVO6weGfnHBNM8dzljgW749pxz0BHWChcfiQAAK4bleOgHX0B52XV
+
+-- Dumped from database version 18.6
+-- Dumped by pg_dump version 18.6
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', false);
+SET check_function_bodies = false;
+SET xmloption = content;
+SET client_min_messages = warning;
+SET row_security = off;
+
+--
+-- Name: analytics; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA analytics;
+
+
+--
+-- Name: raw; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA raw;
+
+
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
+-- Name: diagnosis_summary; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.diagnosis_summary (
+    hadm_id integer,
+    diagnosis_count bigint,
+    unique_diagnoses bigint,
+    primary_diagnosis_count bigint
+);
+
+
+--
+-- Name: labs_first24h; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.labs_first24h (
+    hadm_id integer,
+    creatinine_first24h double precision,
+    bun_first24h double precision,
+    sodium_first24h double precision,
+    potassium_first24h double precision,
+    hemoglobin_first24h double precision,
+    wbc_first24h double precision
+);
+
+
+--
+-- Name: los_admission_model; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.los_admission_model (
+    hadm_id integer,
+    subject_id integer,
+    los_days numeric,
+    gender character varying(5),
+    anchor_age integer,
+    admission_type character varying(40),
+    admission_location character varying(60),
+    insurance character varying(255),
+    marital_status character varying(30),
+    race character varying(80),
+    language character varying(10)
+);
+
+
+--
+-- Name: los_dataset; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.los_dataset (
+    hadm_id integer,
+    subject_id integer,
+    los_days numeric,
+    admission_type character varying(40),
+    admission_location character varying(60),
+    insurance character varying(255),
+    marital_status character varying(30),
+    lang character varying(10),
+    race character varying(80)
+);
+
+
+--
+-- Name: los_remaining_model; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.los_remaining_model (
+    hadm_id integer,
+    subject_id integer,
+    remaining_los_days numeric,
+    gender character varying(5),
+    anchor_age integer,
+    admission_type character varying(40),
+    admission_location character varying(60),
+    insurance character varying(255),
+    marital_status character varying(30),
+    transfers_first_24h bigint,
+    unique_careunits_first_24h bigint,
+    initial_service character varying(20),
+    creatinine_first24h double precision,
+    bun_first24h double precision,
+    sodium_first24h double precision,
+    potassium_first24h double precision,
+    hemoglobin_first24h double precision,
+    wbc_first24h double precision
+);
+
+
+--
+-- Name: service_24h; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.service_24h (
+    hadm_id integer,
+    initial_service character varying(20)
+);
+
+
+--
+-- Name: transfer_24h; Type: TABLE; Schema: analytics; Owner: -
+--
+
+CREATE TABLE analytics.transfer_24h (
+    hadm_id integer,
+    transfers_first_24h bigint,
+    unique_careunits_first_24h bigint
+);
+
+
+--
+-- Name: admissions_t; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.admissions_t (
+    subject_id integer NOT NULL,
+    hadm_id integer NOT NULL,
+    admittime timestamp without time zone CONSTRAINT admissions_t_adimttime_not_null NOT NULL,
+    dischtime timestamp without time zone,
+    deathtime timestamp without time zone,
+    admission_type character varying(40) NOT NULL,
+    admit_provider_id character varying(10),
+    admission_location character varying(60),
+    discharge_location character varying(60),
+    insurance character varying(255),
+    language character varying(10),
+    marital_status character varying(30),
+    race character varying(80),
+    edregtime timestamp without time zone,
+    edouttime timestamp without time zone,
+    hospital_expire_flag smallint
+);
+
+
+--
+-- Name: d_icd_diagnoses; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.d_icd_diagnoses (
+    icd_code character varying(10),
+    icd_version smallint,
+    long_title text
+);
+
+
+--
+-- Name: d_labitems; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.d_labitems (
+    itemid integer,
+    label character varying(200),
+    fluid character varying(100),
+    category character varying(100)
+);
+
+
+--
+-- Name: diagnoses_icd; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.diagnoses_icd (
+    subject_id integer,
+    hadm_id integer,
+    seq_num integer,
+    icd_code character varying(10),
+    icd_version smallint
+);
+
+
+--
+-- Name: labevents; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.labevents (
+    labevent_id bigint,
+    subject_id integer,
+    hadm_id integer,
+    specimen_id bigint,
+    itemid integer,
+    order_provider_id character varying(20),
+    charttime timestamp without time zone,
+    storetime timestamp without time zone,
+    value text,
+    valuenum double precision,
+    valueuom character varying(50),
+    ref_range_lower double precision,
+    ref_range_upper double precision,
+    flag character varying(20),
+    priority character varying(20),
+    comments text
+);
+
+
+--
+-- Name: patients; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.patients (
+    subject_id integer,
+    gender character varying(5),
+    anchor_age integer,
+    anchor_year integer,
+    anchor_year_group character varying(20),
+    dod timestamp without time zone
+);
+
+
+--
+-- Name: patients_clean; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.patients_clean (
+    subject_id integer,
+    gender character varying(5),
+    anchor_age integer,
+    anchor_year integer,
+    anchor_year_group character varying(20),
+    dod timestamp without time zone
+);
+
+
+--
+-- Name: services; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.services (
+    subject_id integer,
+    hadm_id integer,
+    transfertime timestamp without time zone,
+    prev_service character varying(20),
+    curr_service character varying(20)
+);
+
+
+--
+-- Name: transfers; Type: TABLE; Schema: raw; Owner: -
+--
+
+CREATE TABLE raw.transfers (
+    subject_id integer,
+    hadm_id integer,
+    transfer_id bigint,
+    eventtype character varying(20),
+    careunit character varying(100),
+    intime timestamp without time zone,
+    outtime timestamp without time zone
+);
+
+
+--
+-- Name: admissions_t admissions_t_pkey; Type: CONSTRAINT; Schema: raw; Owner: -
+--
+
+ALTER TABLE ONLY raw.admissions_t
+    ADD CONSTRAINT admissions_t_pkey PRIMARY KEY (hadm_id);
+
+
+--
+-- PostgreSQL database dump complete
+--
+
+\unrestrict lTmb8YqTF3oVO6weGfnHBNM8dzljgW749pxz0BHWChcfiQAAK4bleOgHX0B52XV
+

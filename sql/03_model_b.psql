@@ -1,0 +1,221 @@
+
+-- ============================================================
+-- PROJECT: Hospital Length of Stay Prediction
+-- MODEL B: First-24-Hour Clinical and Operational Predictors
+-- DATA SOURCE: MIMIC-IV Clinical Database Demo v2.2
+--
+-- PURPOSE:
+-- Construct a modeling dataset using information available
+-- during the first 24 hours of a hospital admission.
+--
+-- TARGET:
+-- Remaining LOS after the first 24 hours, measured in days.
+--
+-- DATABASE: mimic_ops
+-- ============================================================
+
+
+-- ============================================================
+-- SECTION 1: FIRST-24-HOUR LABORATORY EXPLORATION
+-- ============================================================
+
+-- Examine laboratory test coverage during the first 24 hours.
+
+SELECT d.itemid, d.label, d.fluid, d.category,
+	COUNT(*) AS total_measurements,
+	COUNT(DISTINCT l.hadm_id) AS admissions_with_test,
+	COUNT(l.valuenum) AS numeric_measurements
+FROM raw.labevents l
+	JOIN raw.d_labitems d ON l.itemid = d.itemid
+	JOIN raw.admissions_t a ON l.hadm_id = a.hadm_id
+WHERE l.charttime >= a.admittime AND l.charttime < a.admittime + INTERVAL '24 hours'
+GROUP BY d.itemid, d.label, d.fluid, d.category
+ORDER BY admissions_with_test DESC;
+
+
+-- Examine coverage and measurement units for selected tests.
+
+SELECT d.itemid, d.label,
+	COUNT(DISTINCT l.hadm_id) AS admissions_with_test,
+	COUNT(*) AS measurements,
+	COUNT(DISTINCT l.valueuom) AS distinct_units
+FROM raw.labevents l
+	JOIN raw.d_labitems d ON l.itemid = d.itemid
+	JOIN raw.admissions_t a ON l.hadm_id = a.hadm_id
+WHERE l.itemid IN (
+    50912, -- Creatinine
+    51006, -- Urea Nitrogen
+    50983, -- Sodium
+    50971, -- Potassium
+    51222, -- Hemoglobin
+    51301  -- White Blood Cells
+	)
+	AND l.valuenum IS NOT NULL
+	AND l.charttime >= a.admittime
+	AND l.charttime < a.admittime + INTERVAL '24 hours'
+GROUP BY d.itemid, d.label
+ORDER BY admissions_with_test DESC;
+
+
+-- ============================================================
+-- SECTION 2: DEFINE ELIGIBLE ADMISSIONS
+-- ============================================================
+
+-- Include admissions lasting longer than 24 hours.
+-- These admissions have positive remaining LOS at the
+-- 24-hour prediction point.
+
+SELECT COUNT(*) AS eligible_admissions,
+	COUNT(DISTINCT subject_id) AS unique_patients,
+	ROUND(AVG(EXTRACT(
+		EPOCH FROM (dischtime - admittime)
+	)/86400.0)::numeric,2) AS mean_total_los
+FROM raw.admissions_t
+WHERE admittime IS NOT NULL
+  AND dischtime IS NOT NULL
+  AND dischtime > admittime + INTERVAL '24 hours';
+
+
+-- ============================================================
+-- SECTION 3: CREATE FIRST-24-HOUR LABORATORY FEATURES
+-- ============================================================
+
+DROP TABLE IF EXISTS analytics.labs_first24h;
+
+CREATE TABLE analytics.labs_first24h AS
+WITH first_lab_values AS (
+
+    -- Select the earliest numeric measurement for each
+    -- selected laboratory test within each admission.
+
+    SELECT DISTINCT ON (l.hadm_id, l.itemid)
+		l.hadm_id, l.itemid, l.valuenum
+    FROM raw.labevents l
+		JOIN raw.admissions_t a ON l.hadm_id = a.hadm_id
+    WHERE l.itemid IN (
+        50912, -- Creatinine
+        51006, -- Urea Nitrogen (BUN)
+        50983, -- Sodium
+        50971, -- Potassium
+        51222, -- Hemoglobin
+        51301  -- White Blood Cells
+    )
+		AND l.valuenum IS NOT NULL
+    	AND l.charttime >= a.admittime
+    	AND l.charttime < a.admittime + INTERVAL '24 hours'
+    ORDER BY l.hadm_id, l.itemid, l.charttime, l.labevent_id
+)
+
+-- Convert laboratory measurements into individual columns.
+
+SELECT hadm_id,
+	MAX(CASE WHEN itemid = 50912 THEN valuenum END) AS creatinine_first24h,
+	MAX(CASE WHEN itemid = 51006 THEN valuenum END) AS bun_first24h,
+	MAX(CASE WHEN itemid = 50983 THEN valuenum END) AS sodium_first24h,
+	MAX(CASE WHEN itemid = 50971 THEN valuenum END) AS potassium_first24h,
+	MAX(CASE WHEN itemid = 51222 THEN valuenum END) AS hemoglobin_first24h,
+	MAX(CASE WHEN itemid = 51301 THEN valuenum END) AS wbc_first24h
+FROM first_lab_values
+GROUP BY hadm_id;
+
+
+-- ============================================================
+-- SECTION 4: CREATE MODEL B DATASET
+-- ============================================================
+
+DROP TABLE IF EXISTS analytics.los_remaining_model;
+
+CREATE TABLE analytics.los_remaining_model AS
+SELECT a.hadm_id, a.subject_id,
+
+    -- Target: remaining LOS after the first 24 hours.
+
+    EXTRACT(
+        EPOCH FROM (a.dischtime - a.admittime)
+    ) / 86400.0 - 1.0 AS remaining_los_days,
+
+    -- Patient demographics.
+
+    p.gender,
+    p.anchor_age,
+
+    -- Admission characteristics.
+
+    a.admission_type,
+    a.admission_location,
+    a.insurance,
+    a.marital_status,
+
+    -- First-24-hour operational characteristics.
+
+    COALESCE(t.transfers_first_24h, 0) AS transfers_first_24h,
+    COALESCE(t.unique_careunits_first_24h, 0) AS unique_careunits_first_24h,
+	s.initial_service,
+
+    -- First-24-hour laboratory measurements.
+
+    l.creatinine_first24h,
+    l.bun_first24h,
+    l.sodium_first24h,
+    l.potassium_first24h,
+    l.hemoglobin_first24h,
+    l.wbc_first24h
+
+FROM raw.admissions_t a
+	LEFT JOIN raw.patients_clean p
+		ON a.subject_id = p.subject_id
+	LEFT JOIN analytics.transfer_24h t
+    	ON a.hadm_id = t.hadm_id
+	LEFT JOIN analytics.service_24h s
+    	ON a.hadm_id = s.hadm_id
+	LEFT JOIN analytics.labs_first24h l
+    	ON a.hadm_id = l.hadm_id
+WHERE a.admittime IS NOT NULL
+  AND a.dischtime IS NOT NULL
+  AND a.dischtime > a.admittime + INTERVAL '24 hours';
+
+
+-- ============================================================
+-- SECTION 5: VALIDATE MODEL B DATASET
+-- ============================================================
+
+-- Check total rows, unique admissions, unique patients,
+-- and average remaining LOS.
+
+SELECT COUNT(*) AS total_rows,
+    COUNT(DISTINCT hadm_id) AS unique_admissions,
+    COUNT(DISTINCT subject_id) AS unique_patients,
+    ROUND(AVG(remaining_los_days)::numeric,2) AS mean_remaining_los
+FROM analytics.los_remaining_model;
+
+
+-- Check missingness in laboratory measurements.
+
+SELECT COUNT(*) AS total_admissions,
+	COUNT(creatinine_first24h) AS creatinine_observed,
+    COUNT(bun_first24h) AS bun_observed,
+    COUNT(sodium_first24h) AS sodium_observed,
+    COUNT(potassium_first24h) AS potassium_observed,
+    COUNT(hemoglobin_first24h) AS hemoglobin_observed,
+    COUNT(wbc_first24h) AS wbc_observed
+FROM analytics.los_remaining_model;
+
+
+-- Inspect a sample of the completed dataset.
+
+SELECT *
+FROM analytics.los_remaining_model
+LIMIT 10;
+
+
+-- ============================================================
+-- SECTION 6: EXPORT MODEL B DATASET
+-- ============================================================
+
+-- Run through psql from the repository root directory.
+-- Output is relative to the local repository directory.
+
+\copy analytics.los_remaining_model TO 'data/los_remaining_model.csv' WITH (FORMAT CSV, HEADER TRUE)
+
+
+-- End of Model B SQL script.

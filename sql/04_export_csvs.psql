@@ -1,0 +1,39 @@
+
+-- ============================================================
+-- DSP 461 FINAL PROJECT
+-- Export Model A and Model B datasets
+-- ============================================================
+-- Run from the repository root using psql.
+--
+-- Output:
+-- data/los_admissions_model.csv
+-- data/los_remaining_model.csv
+-- ============================================================
+
+
+-- 1. EXPORT MODEL A: ADMISSIONS-ONLY DATASET
+-- ============================================================
+
+\copy analytics.los_admission_model TO 'data/los_admissions_model.csv' WITH (FORMAT CSV, HEADER TRUE)
+
+
+-- 2. EXPORT MODEL B: FIRST-24-HOUR DATASET
+-- ============================================================
+
+\copy analytics.los_remaining_model TO 'data/los_remaining_model.csv' WITH (FORMAT CSV, HEADER TRUE)
+
+
+-- 3. VERIFY EXPORTED TABLES
+-- ============================================================
+
+SELECT 'Model A' AS model,
+    COUNT(*) AS total_rows,
+    COUNT(DISTINCT hadm_id) AS unique_admissions
+FROM analytics.los_admission_model
+
+UNION ALL
+
+SELECT 'Model B' AS model,
+    COUNT(*) AS total_rows,
+    COUNT(DISTINCT hadm_id) AS unique_admissions
+FROM analytics.los_remaining_model;

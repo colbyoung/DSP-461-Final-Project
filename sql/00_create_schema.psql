@@ -1,0 +1,23 @@
+
+-- ============================================================
+-- DSP 461 FINAL PROJECT
+-- Create PostgreSQL schemas
+-- ============================================================
+-- Purpose:
+-- Establish the raw and analytics schemas used throughout
+-- the project.
+--
+-- Run against the mimic_ops database.
+-- ============================================================
+
+-- Schema for original MIMIC-IV Demo source tables
+CREATE SCHEMA IF NOT EXISTS raw;
+
+-- Schema for cleaned and analytical project tables
+CREATE SCHEMA IF NOT EXISTS analytics;
+
+-- Verify schemas
+SELECT schema_name
+FROM information_schema.schemata
+WHERE schema_name IN ('raw', 'analytics')
+ORDER BY schema_name;

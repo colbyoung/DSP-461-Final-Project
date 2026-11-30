@@ -1,0 +1,194 @@
+
+-- ============================================================
+-- DSP 461 FINAL PROJECT
+-- Model A: Admissions-Only Length of Stay Prediction
+-- ============================================================
+-- Purpose:
+-- Create an admissions-level dataset using information
+-- available at the time of hospital admission.
+--
+-- Target:
+-- los_days = dischtime - admittime, measured in days.
+--
+-- Source tables:
+-- raw.admissions_t
+-- raw.patients_clean
+--
+-- Output table:
+-- analytics.los_admission_model
+-- ============================================================
+
+
+-- 1. SCHEMA SETUP
+-- ============================================================
+
+CREATE SCHEMA IF NOT EXISTS analytics;
+
+
+-- 2. EXPLORE ADMISSION AND PATIENT DATA
+-- ============================================================
+
+-- Inspect admissions table
+SELECT *
+FROM raw.admissions_t
+LIMIT 10;
+
+-- Inspect cleaned patient table
+SELECT *
+FROM raw.patients_clean
+LIMIT 10;
+
+-- Count admissions and unique patients
+SELECT COUNT(*) AS total_admissions, 
+	COUNT(DISTINCT subject_id) AS unique_patients
+FROM raw.admissions_t;
+
+-- Identify patients with multiple admissions
+SELECT subject_id, 
+	COUNT(*) AS admission_count
+FROM raw.admissions_t
+GROUP BY subject_id
+HAVING COUNT(*) > 1
+ORDER BY admission_count DESC;
+
+
+-- 3. CHECK DATA QUALITY
+-- ============================================================
+
+-- Check missing admission and discharge timestamps
+SELECT COUNT(*) AS total_admissions,
+	COUNT(*) FILTER (WHERE admittime IS NULL) AS missing_admittime,
+	COUNT(*) FILTER (WHERE dischtime IS NULL) AS missing_dischtime,
+	COUNT(*) FILTER (WHERE admittime IS NOT NULL 
+		AND dischtime IS NOT NULL 
+		AND dischtime <= admittime) AS invalid_intervals
+FROM raw.admissions_t;
+
+-- Check missing patient and admission characteristics
+SELECT COUNT(*) AS total_rows,
+    COUNT(*) FILTER (WHERE p.gender IS NULL) AS missing_gender,
+    COUNT(*) FILTER (WHERE p.anchor_age IS NULL) AS missing_anchor_age,
+    COUNT(*) FILTER (WHERE a.admission_type IS NULL) AS missing_admission_type,
+    COUNT(*) FILTER (WHERE a.admission_location IS NULL) AS missing_admission_location,
+    COUNT(*) FILTER (WHERE a.insurance IS NULL) AS missing_insurance,
+    COUNT(*) FILTER (WHERE a.marital_status IS NULL) AS missing_marital_status,
+    COUNT(*) FILTER (WHERE a.race IS NULL) AS missing_race,
+    COUNT(*) FILTER (WHERE a.language IS NULL) AS missing_language
+FROM raw.admissions_t a
+	LEFT JOIN raw.patients_clean p ON a.subject_id = p.subject_id;
+
+
+-- 4. CALCULATE LENGTH OF STAY
+-- ============================================================
+
+-- Calculate LOS in days for valid admissions
+SELECT hadm_id, subject_id, admittime, dischtime,
+    EXTRACT(EPOCH FROM (dischtime - admittime)) / 86400.0 AS los_days
+FROM raw.admissions_t
+WHERE admittime IS NOT NULL
+  AND dischtime IS NOT NULL
+  AND dischtime > admittime
+ORDER BY los_days DESC;
+
+
+-- 5. DESCRIPTIVE STATISTICS FOR LOS
+-- ============================================================
+
+WITH admission_los AS (
+    SELECT EXTRACT(EPOCH FROM (dischtime - admittime)) / 86400.0 AS los_days
+    FROM raw.admissions_t
+    WHERE admittime IS NOT NULL
+      AND dischtime IS NOT NULL
+      AND dischtime > admittime
+)
+SELECT COUNT(*) AS admission_count,
+    ROUND(AVG(los_days)::numeric, 2) AS mean_los,
+    ROUND(STDDEV(los_days)::numeric, 2) AS std_los,
+    ROUND(MIN(los_days)::numeric, 2) AS min_los,
+    ROUND(PERCENTILE_CONT(0.25) WITHIN GROUP (ORDER BY los_days)::numeric, 2) AS q1_los,
+    ROUND(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY los_days)::numeric, 2) AS median_los,
+    ROUND(PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY los_days)::numeric, 2) AS q3_los,
+    ROUND(MAX(los_days)::numeric, 2) AS max_los
+FROM admission_los;
+
+
+-- 6. VERIFY PATIENT TABLE UNIQUENESS
+-- ============================================================
+
+-- The patient table should have one row per subject_id.
+SELECT COUNT(*) AS patient_rows, 
+	COUNT(DISTINCT subject_id) AS unique_subjects
+FROM raw.patients_clean;
+
+-- This query should return no rows if subject_id is unique.
+SELECT subject_id, 
+	COUNT(*) AS row_count
+FROM raw.patients_clean
+GROUP BY subject_id
+HAVING COUNT(*) > 1;
+
+
+-- 7. CREATE MODEL A DATASET
+-- ============================================================
+
+DROP TABLE IF EXISTS analytics.los_admission_model;
+
+CREATE TABLE analytics.los_admission_model AS
+SELECT a.hadm_id, a.subject_id,
+
+    -- Target variable
+    EXTRACT(EPOCH FROM (a.dischtime - a.admittime)) / 86400.0 AS los_days,
+
+    -- Patient characteristics
+    p.gender,
+    p.anchor_age,
+
+    -- Admission characteristics
+    a.admission_type,
+    a.admission_location,
+    a.insurance,
+    a.marital_status,
+    a.race,
+    a.language
+
+FROM raw.admissions_t a
+	LEFT JOIN raw.patients_clean p
+		ON a.subject_id = p.subject_id
+WHERE a.admittime IS NOT NULL
+  AND a.dischtime IS NOT NULL
+  AND a.dischtime > a.admittime;
+
+
+-- 8. VALIDATE MODEL A DATASET
+-- ============================================================
+
+-- Check row count and unique admissions/patients
+SELECT COUNT(*) AS total_rows,
+    COUNT(DISTINCT hadm_id) AS unique_admissions,
+    COUNT(DISTINCT subject_id) AS unique_patients
+FROM analytics.los_admission_model;
+
+-- Check missing values in the final dataset
+SELECT COUNT(*) FILTER (WHERE los_days IS NULL) AS missing_los,
+    COUNT(*) FILTER (WHERE gender IS NULL) AS missing_gender,
+    COUNT(*) FILTER (WHERE anchor_age IS NULL) AS missing_anchor_age,
+    COUNT(*) FILTER (WHERE admission_type IS NULL) AS missing_admission_type,
+    COUNT(*) FILTER (WHERE admission_location IS NULL) AS missing_admission_location,
+    COUNT(*) FILTER (WHERE insurance IS NULL) AS missing_insurance,
+    COUNT(*) FILTER (WHERE marital_status IS NULL) AS missing_marital_status,
+    COUNT(*) FILTER (WHERE race IS NULL) AS missing_race,
+    COUNT(*) FILTER (WHERE language IS NULL) AS missing_language
+FROM analytics.los_admission_model;
+
+-- Inspect final dataset
+SELECT * 
+FROM analytics.los_admission_model 
+LIMIT 10;
+
+
+-- 9. EXPORT MODEL A DATASET
+-- ============================================================
+-- Run this file through psql from the repository root.
+-- The relative path below writes into the repository's data folder.
+
+\copy analytics.los_admission_model TO 'data/los_admissions_model.csv' WITH (FORMAT CSV, HEADER TRUE)
